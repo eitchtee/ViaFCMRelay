@@ -29,7 +29,7 @@ hashes), it stores nothing.
 | 401 | `invalid_instance_key` | An `X-Via-Instance-Key` was sent but isn't known |
 | 422 | `validation_error` | Anything other than the fixed shape |
 | 429 | `rate_limited` | See `Retry-After` |
-| 502 | `fcm_error` | FCM rejected the message for another reason (e.g. relay misconfigured) |
+| 502 | `fcm_error` | FCM rejected the message for another reason (e.g. the relay is misconfigured, or uses another Firebase project than the app) |
 | 503 | `fcm_unavailable` | FCM quota or outage. See `Retry-After` |
 
 ## Abuse control
@@ -51,6 +51,9 @@ hashes), it stores nothing.
 3. `docker compose up -d`
 4. Put it behind TLS and point Via servers at it with `VIA_PUSH_RELAY_URL=https://relay.example.com`
    (and `VIA_PUSH_RELAY_KEY` if you gave that server an instance key).
+5. Set `VIA_RELAY_FORWARDED_ALLOW_IPS` to the proxy's address. Without it, every anonymous
+   server shares one rate limit: the proxy's. See the comments in `docker-compose.yml`
+   before using `*`.
 
 Set `VIA_RELAY_DRY_RUN=true` to have FCM validate messages without delivering them.
 
@@ -84,7 +87,7 @@ the repository's latest release.
 | `VIA_RELAY_KEY_DAILY_LIMIT` | `100000` | Per instance key per UTC day |
 | `VIA_RELAY_TOKEN_INTERVAL` | `1.0` | Seconds between wakes of the same token |
 | `VIA_RELAY_ANDROID_TTL` | `86400` | Seconds FCM keeps the message for an offline device |
-| `VIA_RELAY_COLLAPSE_KEY` | `via-wake` | Offline devices get only the latest wake |
+| `VIA_RELAY_COLLAPSE_KEY` | empty (off) | Offline devices get only the latest wake, but FCM then limits each device to bursts of 20 wakes, plus one every 3 minutes |
 | `VIA_RELAY_DRY_RUN` | `false` | FCM `validate_only` |
 | `VIA_RELAY_LOG_LEVEL` | `info` | |
 

@@ -1,6 +1,6 @@
 [project]
 name = "via-fcm-relay"
-version = "0.1.0"
+version = "0.2.0"
 description = "Push relay that wakes Via Android clients through Firebase Cloud Messaging."
 readme = "README.md"
 license = "AGPL-3.0-or-later"

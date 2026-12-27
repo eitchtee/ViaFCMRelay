@@ -12,14 +12,16 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from ipaddress import IPv6Address, ip_address
 from typing import Annotated, Literal
 
 import httpx
-from fastapi import FastAPI, Header, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from via_relay import __version__
 from via_relay.config import Settings
@@ -28,6 +30,7 @@ from via_relay.limits import Coalescer, DailyLimit, Limited, RateLimiter
 
 log = logging.getLogger("via_relay")
 
+MAX_BODY = 16 * 1024  # a wake is at most a 4096-character token and an id
 ULID_PATTERN = r"^[0-9A-HJKMNP-TV-Z]{26}$"
 
 
@@ -62,6 +65,37 @@ def _error(
 
 def _fingerprint(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _caller(host: str) -> str:
+    """The address to limit. One IPv6 host usually has a whole /64."""
+    try:
+        ip = ip_address(host)
+    except ValueError:
+        return host[:64]
+    if not isinstance(ip, IPv6Address):
+        return host
+    return str(ip.ipv4_mapped or IPv6Address(int(ip) >> 64 << 64))
+
+
+class BodyLimit:
+    """Caps request bodies, which are otherwise read into memory before any check runs."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        received = 0
+
+        async def limited_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > MAX_BODY:
+                raise HTTPException(413, "Request body too large")
+            return message
+
+        await self.app(scope, limited_receive if scope["type"] == "http" else receive, send)
 
 
 def create_app(settings: Settings | None = None, fcm: FcmClient | None = None) -> FastAPI:
@@ -103,6 +137,7 @@ def create_app(settings: Settings | None = None, fcm: FcmClient | None = None) -
                 await http.aclose()
 
     app = FastAPI(title="Via FCM relay", version=__version__, lifespan=lifespan, redoc_url=None)
+    app.add_middleware(BodyLimit)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
@@ -142,14 +177,15 @@ def create_app(settings: Settings | None = None, fcm: FcmClient | None = None) -
                 limits.key_rate.check(key)
                 limits.key_daily.check(key)
             else:
-                ip = request.client.host if request.client else "unknown"
+                ip = _caller(request.client.host if request.client else "unknown")
                 limits.ip_rate.check(ip)
                 limits.ip_daily.check(ip)
         except Limited as e:
             return _error(429, "rate_limited", str(e), {"Retry-After": str(e.retry_after)})
 
         # Keyed by a hash so raw tokens are never kept around.
-        if not limits.coalescer.allow(_fingerprint(body.token)):
+        fingerprint = _fingerprint(body.token)
+        if not limits.coalescer.allow(fingerprint):
             return WakeOut(status="coalesced")
 
         try:
@@ -157,11 +193,13 @@ def create_app(settings: Settings | None = None, fcm: FcmClient | None = None) -
         except TokenGone as e:
             return _error(410, "token_gone", f"FCM token is no longer valid ({e.code})")
         except FcmUnavailable as e:
+            limits.coalescer.forget(fingerprint)
             log.warning("FCM unavailable: %s", e)
             return _error(
                 503, "fcm_unavailable", "FCM is unavailable", {"Retry-After": str(e.retry_after)}
             )
         except FcmError as e:
+            limits.coalescer.forget(fingerprint)
             log.error("FCM error: %s", e)
             return _error(502, "fcm_error", f"FCM rejected the message ({e.code})")
         return WakeOut(status="sent")

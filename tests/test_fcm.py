@@ -10,6 +10,9 @@ from via_relay.fcm import SCOPE, FcmClient, FcmError, FcmUnavailable, ServiceAcc
 
 from .conftest import FCM_TOKEN, TOKEN_URI, FakeGoogle, fcm_error
 
+BAD_TOKEN = fcm_error(400, "INVALID_ARGUMENT", "INVALID_ARGUMENT")
+BAD_TOKEN["error"]["message"] = "The registration token is not a valid FCM registration token"
+
 
 def _b64decode(part: str) -> bytes:
     return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
@@ -51,7 +54,7 @@ async def test_wake_message_shape(fcm: FcmClient, google: FakeGoogle) -> None:
             "message": {
                 "token": FCM_TOKEN,
                 "data": {"t": "wake", "id": "01J9Z3K2Q8V6T4R2N0M8K6H4G2"},
-                "android": {"priority": "high", "ttl": "86400s", "collapse_key": "via-wake"},
+                "android": {"priority": "high", "ttl": "86400s"},
             }
         }
     ]
@@ -67,8 +70,11 @@ async def test_revoked_access_token_is_refreshed_once(fcm: FcmClient, google: Fa
     ("status", "body", "headers", "error", "code"),
     [
         (404, fcm_error(404, "UNREGISTERED"), {}, TokenGone, "UNREGISTERED"),
-        (400, fcm_error(400, "INVALID_ARGUMENT", "INVALID_ARGUMENT"), {}, TokenGone, None),
-        (403, fcm_error(403, "SENDER_ID_MISMATCH", "PERMISSION_DENIED"), {}, TokenGone, None),
+        (400, BAD_TOKEN, {}, TokenGone, None),
+        # Something else in the message is wrong: that says nothing about the token.
+        (400, fcm_error(400, "INVALID_ARGUMENT", "INVALID_ARGUMENT"), {}, FcmError, None),
+        (404, {"error": {"code": 404, "status": "NOT_FOUND"}}, {}, FcmError, None),
+        (403, fcm_error(403, "SENDER_ID_MISMATCH", "PERMISSION_DENIED"), {}, FcmError, None),
         (
             429,
             fcm_error(429, "QUOTA_EXCEEDED", "RESOURCE_EXHAUSTED"),

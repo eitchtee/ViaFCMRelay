@@ -1,7 +1,10 @@
+from collections.abc import AsyncIterator
+
 from httpx import AsyncClient
 
 from via_relay.config import Settings
 from via_relay.fcm import FcmClient
+from via_relay.main import _caller
 
 from .conftest import FCM_TOKEN, FakeGoogle, fcm_error, relay_client
 
@@ -53,6 +56,35 @@ async def test_wakes_are_coalesced_per_token(fcm: FcmClient, google: FakeGoogle)
     assert statuses == ["sent", "coalesced", "coalesced"]
     assert other.json()["status"] == "sent"
     assert len(google.sends) == 2
+
+
+async def test_a_failed_wake_does_not_hold_back_the_next(
+    fcm: FcmClient, google: FakeGoogle
+) -> None:
+    google.reply(503, fcm_error(503, "UNAVAILABLE", "UNAVAILABLE"))
+    async with relay_client(Settings(token_interval=60), fcm) as c:
+        assert (await c.post("/v1/wake", json={"token": FCM_TOKEN})).status_code == 503
+        r = await c.post("/v1/wake", json={"token": FCM_TOKEN})
+    assert r.json() == {"status": "sent"}
+
+
+async def test_request_body_is_limited(client: AsyncClient) -> None:
+    async def chunks() -> AsyncIterator[bytes]:
+        for _ in range(20):
+            yield b" " * 1024
+
+    r = await client.post(
+        "/v1/wake", content=chunks(), headers={"Content-Type": "application/json"}
+    )
+    assert r.status_code == 413
+    longest = await client.post("/v1/wake", json={"token": "a" * 4096, "id": PUSH_ID})
+    assert longest.status_code == 200
+
+
+def test_ipv6_callers_are_limited_per_network() -> None:
+    assert _caller("2001:db8:1:2:3::4") == _caller("2001:db8:1:2:ffff::1")
+    assert _caller("2001:db8:1:2::1") != _caller("2001:db8:1:3::1")
+    assert _caller("::ffff:192.0.2.1") == _caller("192.0.2.1") == "192.0.2.1"
 
 
 async def test_ip_rate_limit(fcm: FcmClient, google: FakeGoogle) -> None:

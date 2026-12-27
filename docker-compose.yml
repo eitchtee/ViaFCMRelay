@@ -21,7 +21,8 @@ services:
       # Behind a reverse proxy, trust its X-Forwarded-For so per-IP limits see real callers.
       # Only do this when callers can't reach the relay directly (remove `ports` above), or
       # anyone could fake the header and get unlimited wakes. Use the proxy's address, or "*"
-      # when the proxy is the only thing that can reach the relay:
+      # when the proxy is the only thing that can reach the relay and it replaces the header
+      # instead of adding to it (nginx: proxy_set_header X-Forwarded-For $remote_addr;):
       # VIA_RELAY_FORWARDED_ALLOW_IPS: "*"
       # VIA_RELAY_IP_RATE_PER_MINUTE: 60
       # VIA_RELAY_IP_DAILY_LIMIT: 5000

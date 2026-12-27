@@ -24,7 +24,7 @@ SEND_URL = "https://fcm.googleapis.com/v1/projects/{project}/messages:send"
 _REFRESH_MARGIN = 300
 
 # FCM error codes meaning "this token will never work again".
-_GONE_CODES = {"UNREGISTERED", "SENDER_ID_MISMATCH", "INVALID_ARGUMENT"}
+_GONE_CODES = {"UNREGISTERED"}
 
 
 class FcmError(Exception):
@@ -92,7 +92,7 @@ class FcmClient:
         http: httpx.AsyncClient,
         *,
         android_ttl: int = 86400,
-        collapse_key: str = "via-wake",
+        collapse_key: str = "",
         dry_run: bool = False,
     ) -> None:
         self.account = account
@@ -148,16 +148,11 @@ class FcmClient:
         data = {"t": "wake"}
         if push_id:
             data["id"] = push_id
+        android = {"priority": "high", "ttl": f"{self.android_ttl}s"}
+        if self.collapse_key:
+            android["collapse_key"] = self.collapse_key
         body: dict[str, Any] = {
-            "message": {
-                "token": fcm_token,
-                "data": data,
-                "android": {
-                    "priority": "high",
-                    "ttl": f"{self.android_ttl}s",
-                    "collapse_key": self.collapse_key,
-                },
-            }
+            "message": {"token": fcm_token, "data": data, "android": android},
         }
         if self.dry_run:
             body["validate_only"] = True
@@ -177,7 +172,7 @@ class FcmClient:
         if response.is_success:
             return
         code = _error_code(response)
-        if response.status_code == 404 or code in _GONE_CODES:
+        if code in _GONE_CODES or (code == "INVALID_ARGUMENT" and _blames_token(response)):
             raise TokenGone(response.status_code, code)
         if response.status_code == 429 or response.status_code >= 500:
             retry_after = response.headers.get("retry-after", "")
@@ -185,6 +180,11 @@ class FcmClient:
                 response.status_code, code, int(retry_after) if retry_after.isdigit() else 60
             )
         raise FcmError(response.status_code, code)
+
+
+def _blames_token(response: httpx.Response) -> bool:
+    """INVALID_ARGUMENT also covers mistakes in the rest of the message, e.g. the TTL."""
+    return "registration token" in response.text.lower() or '"message.token"' in response.text
 
 
 def _error_code(response: httpx.Response) -> str:

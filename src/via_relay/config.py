@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,8 +33,8 @@ class Settings(BaseSettings):
     token_interval: float = 1.0
 
     # FCM message options.
-    android_ttl: int = 86400
-    collapse_key: str = "via-wake"
+    android_ttl: int = Field(86400, ge=0, le=2_419_200)  # FCM allows 28 days at most
+    collapse_key: str = ""
     dry_run: bool = False
 
     def load_instance_keys(self) -> set[str]:

@@ -74,3 +74,7 @@ class Coalescer:
         if len(self._last) > _MAX_KEYS:
             self._last = {k: t for k, t in self._last.items() if now - t < self.interval}
         return True
+
+    def forget(self, key: str) -> None:
+        """The wake wasn't sent after all, so it must not hold back the next one."""
+        self._last.pop(key, None)
